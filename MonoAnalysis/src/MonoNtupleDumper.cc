@@ -4,11 +4,11 @@
 // Class:      MonoNtupleDumper
 // 
 /**\class MonoNtupleDumper MonoNtupleDumper.cc Monopoles/MonoNtupleDumper/src/MonoNtupleDumper.cc
-   
-   Description: [one line class summary]
 
-   Implementation:
-   [Notes on implementation]
+ Description: [one line class summary]
+
+ Implementation:
+     [Notes on implementation]
 */
 //
 // Original Author:  Christopher Cowden
@@ -143,11 +143,305 @@
 #include "TGraphErrors.h"
 #include "TFitResult.h"
 #include "TVirtualFitter.h"
+#include "TVector2.h"
+#include "TString.h"
+#include <cmath>
 
 #include "DataFormats/GeometryCommonDetAlgo/interface/ErrorFrameTransformer.h"
 using namespace std;
 using namespace edm;
+
 typedef std::vector<Trajectory> TrajectoryCollection;
+
+// === MET XY correction (UL & legacy) ===
+namespace {
+
+enum TheRunEra{
+  y2016B,y2016C,y2016D,y2016E,y2016F,y2016G,y2016H,
+  y2017B,y2017C,y2017D,y2017E,y2017F,
+  y2018A,y2018B,y2018C,y2018D,
+  y2016MC,
+  y2017MC,
+  y2018MC,
+  yUL2016B,yUL2016C,yUL2016D,yUL2016E,yUL2016F,yUL2016Flate,yUL2016G,yUL2016H,
+  yUL2017B,yUL2017C,yUL2017D,yUL2017E,yUL2017F,
+  yUL2018A,yUL2018B,yUL2018C,yUL2018D,
+  yUL2016MCAPV,
+  yUL2016MCnonAPV,
+  yUL2017MC,
+  yUL2018MC
+};
+
+std::pair<double,double> METXYCorr_Met_MetPhi(double uncormet, double uncormet_phi, int runnb, TString year, bool isMC, int npv, bool isUL =false,bool ispuppi=false){
+
+  std::pair<double,double>  TheXYCorr_Met_MetPhi(uncormet,uncormet_phi);
+  
+  if(npv>100) npv=100;
+  int runera =-1;
+  bool usemetv2 =false;
+  if(isMC && year == "2016" && !isUL) runera = y2016MC;
+  else if(isMC && year == "2017" && !isUL) {runera = y2017MC; usemetv2 =true;}
+  else if(isMC && year == "2018" && !isUL) runera = y2018MC;
+  else if(isMC && year == "2016APV" && isUL) runera = yUL2016MCAPV;
+  else if(isMC && year == "2016nonAPV" && isUL) runera = yUL2016MCnonAPV;
+  else if(isMC && year == "2017" && isUL) runera = yUL2017MC;
+  else if(isMC && year == "2018" && isUL) runera = yUL2018MC;
+  
+  
+  else if(!isMC && runnb >=272007 && runnb <=275376 && !isUL) runera = y2016B;
+  else if(!isMC && runnb >=275657 && runnb <=276283 && !isUL) runera = y2016C;
+  else if(!isMC && runnb >=276315 && runnb <=276811 && !isUL) runera = y2016D;
+  else if(!isMC && runnb >=276831 && runnb <=277420 && !isUL) runera = y2016E;
+  else if(!isMC && runnb >=277772 && runnb <=278808 && !isUL) runera = y2016F;
+  else if(!isMC && runnb >=278820 && runnb <=280385 && !isUL) runera = y2016G;
+  else if(!isMC && runnb >=280919 && runnb <=284044 && !isUL) runera = y2016H;
+  
+  else if(!isMC && runnb >=297020 && runnb <=299329 && !isUL){ runera = y2017B; usemetv2 =true;}
+  else if(!isMC && runnb >=299337 && runnb <=302029 && !isUL){ runera = y2017C; usemetv2 =true;}
+  else if(!isMC && runnb >=302030 && runnb <=303434 && !isUL){ runera = y2017D; usemetv2 =true;}
+  else if(!isMC && runnb >=303435 && runnb <=304826 && !isUL){ runera = y2017E; usemetv2 =true;}
+  else if(!isMC && runnb >=304911 && runnb <=306462 && !isUL){ runera = y2017F; usemetv2 =true;}
+  
+  else if(!isMC && runnb >=315252 && runnb <=316995 && !isUL) runera = y2018A;
+  else if(!isMC && runnb >=316998 && runnb <=319312 && !isUL) runera = y2018B;
+  else if(!isMC && runnb >=319313 && runnb <=320393 && !isUL) runera = y2018C;
+  else if(!isMC && runnb >=320394 && runnb <=325273 && !isUL) runera = y2018D;
+
+  else if(!isMC && runnb >=315252 && runnb <=316995 && isUL) runera = yUL2018A;
+  else if(!isMC && runnb >=316998 && runnb <=319312 && isUL) runera = yUL2018B;
+  else if(!isMC && runnb >=319313 && runnb <=320393 && isUL) runera = yUL2018C;
+  else if(!isMC && runnb >=320394 && runnb <=325273 && isUL) runera = yUL2018D;
+
+  else if(!isMC && runnb >=297020 && runnb <=299329 && isUL){ runera = yUL2017B; usemetv2 =false;}
+  else if(!isMC && runnb >=299337 && runnb <=302029 && isUL){ runera = yUL2017C; usemetv2 =false;}
+  else if(!isMC && runnb >=302030 && runnb <=303434 && isUL){ runera = yUL2017D; usemetv2 =false;}
+  else if(!isMC && runnb >=303435 && runnb <=304826 && isUL){ runera = yUL2017E; usemetv2 =false;}
+  else if(!isMC && runnb >=304911 && runnb <=306462 && isUL){ runera = yUL2017F; usemetv2 =false;}
+
+  else if(!isMC && runnb >=272007 && runnb <=275376 && isUL) runera = yUL2016B;
+  else if(!isMC && runnb >=275657 && runnb <=276283 && isUL) runera = yUL2016C;
+  else if(!isMC && runnb >=276315 && runnb <=276811 && isUL) runera = yUL2016D;
+  else if(!isMC && runnb >=276831 && runnb <=277420 && isUL) runera = yUL2016E;
+  else if(!isMC && ((runnb >=277772 && runnb <=278768) || runnb==278770) && isUL) runera = yUL2016F;
+  else if(!isMC && ((runnb >=278801 && runnb <=278808) || runnb==278769) && isUL) runera = yUL2016Flate;
+  else if(!isMC && runnb >=278820 && runnb <=280385 && isUL) runera = yUL2016G;
+  else if(!isMC && runnb >=280919 && runnb <=284044 && isUL) runera = yUL2016H;
+
+
+  else {
+    //Couldn't find data/MC era => no correction applied
+    return TheXYCorr_Met_MetPhi;
+  }
+  
+  double METxcorr(0.),METycorr(0.);
+
+  if(!usemetv2){//Current recommendation for 2016 and 2018
+    if(!ispuppi){
+    if(runera==y2016B) METxcorr = -(-0.0478335*npv -0.108032);
+    if(runera==y2016B) METycorr = -(0.125148*npv +0.355672);
+    if(runera==y2016C) METxcorr = -(-0.0916985*npv +0.393247);
+    if(runera==y2016C) METycorr = -(0.151445*npv +0.114491);
+    if(runera==y2016D) METxcorr = -(-0.0581169*npv +0.567316);
+    if(runera==y2016D) METycorr = -(0.147549*npv +0.403088);
+    if(runera==y2016E) METxcorr = -(-0.065622*npv +0.536856);
+    if(runera==y2016E) METycorr = -(0.188532*npv +0.495346);
+    if(runera==y2016F) METxcorr = -(-0.0313322*npv +0.39866);
+    if(runera==y2016F) METycorr = -(0.16081*npv +0.960177);
+    if(runera==y2016G) METxcorr = -(0.040803*npv -0.290384);
+    if(runera==y2016G) METycorr = -(0.0961935*npv +0.666096);
+    if(runera==y2016H) METxcorr = -(0.0330868*npv -0.209534);
+    if(runera==y2016H) METycorr = -(0.141513*npv +0.816732);
+    if(runera==y2017B) METxcorr = -(-0.259456*npv +1.95372);
+    if(runera==y2017B) METycorr = -(0.353928*npv -2.46685);
+    if(runera==y2017C) METxcorr = -(-0.232763*npv +1.08318);
+    if(runera==y2017C) METycorr = -(0.257719*npv -1.1745);
+    if(runera==y2017D) METxcorr = -(-0.238067*npv +1.80541);
+    if(runera==y2017D) METycorr = -(0.235989*npv -1.44354);
+    if(runera==y2017E) METxcorr = -(-0.212352*npv +1.851);
+    if(runera==y2017E) METycorr = -(0.157759*npv -0.478139);
+    if(runera==y2017F) METxcorr = -(-0.232733*npv +2.24134);
+    if(runera==y2017F) METycorr = -(0.213341*npv +0.684588);
+    if(runera==y2018A) METxcorr = -(0.362865*npv -1.94505);
+    if(runera==y2018A) METycorr = -(0.0709085*npv -0.307365);
+    if(runera==y2018B) METxcorr = -(0.492083*npv -2.93552);
+    if(runera==y2018B) METycorr = -(0.17874*npv -0.786844);
+    if(runera==y2018C) METxcorr = -(0.521349*npv -1.44544);
+    if(runera==y2018C) METycorr = -(0.118956*npv -1.96434);
+    if(runera==y2018D) METxcorr = -(0.531151*npv -1.37568);
+    if(runera==y2018D) METycorr = -(0.0884639*npv -1.57089);
+    if(runera==y2016MC) METxcorr = -(-0.195191*npv -0.170948);
+    if(runera==y2016MC) METycorr = -(-0.0311891*npv +0.787627);
+    if(runera==y2017MC) METxcorr = -(-0.217714*npv +0.493361);
+    if(runera==y2017MC) METycorr = -(0.177058*npv -0.336648);
+    if(runera==y2018MC) METxcorr = -(0.296713*npv -0.141506);
+    if(runera==y2018MC) METycorr = -(0.115685*npv +0.0128193);
+    
+    //UL2017
+    if(runera==yUL2017B) METxcorr = -(-0.211161*npv +0.419333);
+    if(runera==yUL2017B) METycorr = -(0.251789*npv +-1.28089);
+    if(runera==yUL2017C) METxcorr = -(-0.185184*npv +-0.164009);
+    if(runera==yUL2017C) METycorr = -(0.200941*npv +-0.56853);
+    if(runera==yUL2017D) METxcorr = -(-0.201606*npv +0.426502);
+    if(runera==yUL2017D) METycorr = -(0.188208*npv +-0.58313);
+    if(runera==yUL2017E) METxcorr = -(-0.162472*npv +0.176329);
+    if(runera==yUL2017E) METycorr = -(0.138076*npv +-0.250239);
+    if(runera==yUL2017F) METxcorr = -(-0.210639*npv +0.72934);
+    if(runera==yUL2017F) METycorr = -(0.198626*npv +1.028);
+    if(runera==yUL2017MC) METxcorr = -(-0.300155*npv +1.90608);
+    if(runera==yUL2017MC) METycorr = -(0.300213*npv +-2.02232);
+
+    //UL2018
+    if(runera==yUL2018A) METxcorr = -(0.263733*npv +-1.91115);
+    if(runera==yUL2018A) METycorr = -(0.0431304*npv +-0.112043);
+    if(runera==yUL2018B) METxcorr = -(0.400466*npv +-3.05914);
+    if(runera==yUL2018B) METycorr = -(0.146125*npv +-0.533233);
+    if(runera==yUL2018C) METxcorr = -(0.430911*npv +-1.42865);
+    if(runera==yUL2018C) METycorr = -(0.0620083*npv +-1.46021);
+    if(runera==yUL2018D) METxcorr = -(0.457327*npv +-1.56856);
+    if(runera==yUL2018D) METycorr = -(0.0684071*npv +-0.928372);
+    if(runera==yUL2018MC) METxcorr = -(0.183518*npv +0.546754);
+    if(runera==yUL2018MC) METycorr = -(0.192263*npv +-0.42121);
+
+    //UL2016
+    if(runera==yUL2016B) METxcorr = -(-0.0214894*npv +-0.188255);
+    if(runera==yUL2016B) METycorr = -(0.0876624*npv +0.812885);
+    if(runera==yUL2016C) METxcorr = -(-0.032209*npv +0.067288);
+    if(runera==yUL2016C) METycorr = -(0.113917*npv +0.743906);
+    if(runera==yUL2016D) METxcorr = -(-0.0293663*npv +0.21106);
+    if(runera==yUL2016D) METycorr = -(0.11331*npv +0.815787);
+    if(runera==yUL2016E) METxcorr = -(-0.0132046*npv +0.20073);
+    if(runera==yUL2016E) METycorr = -(0.134809*npv +0.679068);
+    if(runera==yUL2016F) METxcorr = -(-0.0543566*npv +0.816597);
+    if(runera==yUL2016F) METycorr = -(0.114225*npv +1.17266);
+    if(runera==yUL2016Flate) METxcorr = -(0.134616*npv +-0.89965);
+    if(runera==yUL2016Flate) METycorr = -(0.0397736*npv +1.0385);
+    if(runera==yUL2016G) METxcorr = -(0.121809*npv +-0.584893);
+    if(runera==yUL2016G) METycorr = -(0.0558974*npv +0.891234);
+    if(runera==yUL2016H) METxcorr = -(0.0868828*npv +-0.703489);
+    if(runera==yUL2016H) METycorr = -(0.0888774*npv +0.902632);
+    if(runera==yUL2016MCnonAPV) METxcorr = -(-0.153497*npv +-0.231751);
+    if(runera==yUL2016MCnonAPV) METycorr = -(0.00731978*npv +0.243323);
+    if(runera==yUL2016MCAPV) METxcorr = -(-0.188743*npv +0.136539);
+    if(runera==yUL2016MCAPV) METycorr = -(0.0127927*npv +0.117747);
+
+
+
+    }
+    
+    //UL2017Puppi
+    if(ispuppi){
+    if(runera==yUL2017B) METxcorr = -(-0.00382117*npv +-0.666228);
+    if(runera==yUL2017B) METycorr = -(0.0109034*npv +0.172188);
+    if(runera==yUL2017C) METxcorr = -(-0.00110699*npv +-0.747643);
+    if(runera==yUL2017C) METycorr = -(-0.0012184*npv +0.303817);
+    if(runera==yUL2017D) METxcorr = -(-0.00141442*npv +-0.721382);
+    if(runera==yUL2017D) METycorr = -(-0.0011873*npv +0.21646);
+    if(runera==yUL2017E) METxcorr = -(0.00593859*npv +-0.851999);
+    if(runera==yUL2017E) METycorr = -(-0.00754254*npv +0.245956);
+    if(runera==yUL2017F) METxcorr = -(0.00765682*npv +-0.945001);
+    if(runera==yUL2017F) METycorr = -(-0.0154974*npv +0.804176);
+    if(runera==yUL2017MC) METxcorr = -(-0.0102265*npv +-0.446416);
+    if(runera==yUL2017MC) METycorr = -(0.0198663*npv +0.243182);
+
+    //UL2018Puppi
+    if(runera==yUL2018A) METxcorr = -(-0.0073377*npv +0.0250294);
+    if(runera==yUL2018A) METycorr = -(-0.000406059*npv +0.0417346);
+    if(runera==yUL2018B) METxcorr = -(0.00434261*npv +0.00892927);
+    if(runera==yUL2018B) METycorr = -(0.00234695*npv +0.20381);
+    if(runera==yUL2018C) METxcorr = -(0.00198311*npv +0.37026);
+    if(runera==yUL2018C) METycorr = -(-0.016127*npv +0.402029);
+    if(runera==yUL2018D) METxcorr = -(0.00220647*npv +0.378141);
+    if(runera==yUL2018D) METycorr = -(-0.0160244*npv +0.471053);
+    if(runera==yUL2018MC) METxcorr = -(-0.0214557*npv +0.969428);
+    if(runera==yUL2018MC) METycorr = -(0.0167134*npv +0.199296);
+
+    //UL2016Puppi
+    if(runera==yUL2016B) METxcorr = -(-0.00109025*npv +-0.338093);
+    if(runera==yUL2016B) METycorr = -(-0.00356058*npv +0.128407);
+    if(runera==yUL2016C) METxcorr = -(-0.00271913*npv +-0.342268);
+    if(runera==yUL2016C) METycorr = -(0.00187386*npv +0.104);
+    if(runera==yUL2016D) METxcorr = -(-0.00254194*npv +-0.305264);
+    if(runera==yUL2016D) METycorr = -(-0.00177408*npv +0.164639);
+    if(runera==yUL2016E) METxcorr = -(-0.00358835*npv +-0.225435);
+    if(runera==yUL2016E) METycorr = -(-0.000444268*npv +0.180479);
+    if(runera==yUL2016F) METxcorr = -(0.0056759*npv +-0.454101);
+    if(runera==yUL2016F) METycorr = -(-0.00962707*npv +0.35731);
+    if(runera==yUL2016Flate) METxcorr = -(0.0234421*npv +-0.371298);
+    if(runera==yUL2016Flate) METycorr = -(-0.00997438*npv +0.0809178);
+    if(runera==yUL2016G) METxcorr = -(0.0182134*npv +-0.335786);
+    if(runera==yUL2016G) METycorr = -(-0.0063338*npv +0.093349);
+    if(runera==yUL2016H) METxcorr = -(0.015702*npv +-0.340832);
+    if(runera==yUL2016H) METycorr = -(-0.00544957*npv +0.199093);
+    if(runera==yUL2016MCnonAPV) METxcorr = -(-0.0058341*npv +-0.395049);
+    if(runera==yUL2016MCnonAPV) METycorr = -(0.00971595*npv +-0.101288);
+    if(runera==yUL2016MCAPV) METxcorr = -(-0.0060447*npv +-0.4183);
+    if(runera==yUL2016MCAPV) METycorr = -(0.008331*npv +-0.0990046);
+
+
+    }
+  
+
+  }
+  else {//these are the corrections for v2 MET recipe (currently recommended for 2017)
+    if(runera==y2016B) METxcorr = -(-0.0374977*npv +0.00488262);
+    if(runera==y2016B) METycorr = -(0.107373*npv +-0.00732239);
+    if(runera==y2016C) METxcorr = -(-0.0832562*npv +0.550742);
+    if(runera==y2016C) METycorr = -(0.142469*npv +-0.153718);
+    if(runera==y2016D) METxcorr = -(-0.0400931*npv +0.753734);
+    if(runera==y2016D) METycorr = -(0.127154*npv +0.0175228);
+    if(runera==y2016E) METxcorr = -(-0.0409231*npv +0.755128);
+    if(runera==y2016E) METycorr = -(0.168407*npv +0.126755);
+    if(runera==y2016F) METxcorr = -(-0.0161259*npv +0.516919);
+    if(runera==y2016F) METycorr = -(0.141176*npv +0.544062);
+    if(runera==y2016G) METxcorr = -(0.0583851*npv +-0.0987447);
+    if(runera==y2016G) METycorr = -(0.0641427*npv +0.319112);
+    if(runera==y2016H) METxcorr = -(0.0706267*npv +-0.13118);
+    if(runera==y2016H) METycorr = -(0.127481*npv +0.370786);
+    if(runera==y2017B) METxcorr = -(-0.19563*npv +1.51859);
+    if(runera==y2017B) METycorr = -(0.306987*npv +-1.84713);
+    if(runera==y2017C) METxcorr = -(-0.161661*npv +0.589933);
+    if(runera==y2017C) METycorr = -(0.233569*npv +-0.995546);
+    if(runera==y2017D) METxcorr = -(-0.180911*npv +1.23553);
+    if(runera==y2017D) METycorr = -(0.240155*npv +-1.27449);
+    if(runera==y2017E) METxcorr = -(-0.149494*npv +0.901305);
+    if(runera==y2017E) METycorr = -(0.178212*npv +-0.535537);
+    if(runera==y2017F) METxcorr = -(-0.165154*npv +1.02018);
+    if(runera==y2017F) METycorr = -(0.253794*npv +0.75776);
+    if(runera==y2018A) METxcorr = -(0.362642*npv +-1.55094);
+    if(runera==y2018A) METycorr = -(0.0737842*npv +-0.677209);
+    if(runera==y2018B) METxcorr = -(0.485614*npv +-2.45706);
+    if(runera==y2018B) METycorr = -(0.181619*npv +-1.00636);
+    if(runera==y2018C) METxcorr = -(0.503638*npv +-1.01281);
+    if(runera==y2018C) METycorr = -(0.147811*npv +-1.48941);
+    if(runera==y2018D) METxcorr = -(0.520265*npv +-1.20322);
+    if(runera==y2018D) METycorr = -(0.143919*npv +-0.979328);
+    if(runera==y2016MC) METxcorr = -(-0.159469*npv +-0.407022);
+    if(runera==y2016MC) METycorr = -(-0.0405812*npv +0.570415);
+    if(runera==y2017MC) METxcorr = -(-0.182569*npv +0.276542);
+    if(runera==y2017MC) METycorr = -(0.155652*npv +-0.417633);
+    if(runera==y2018MC) METxcorr = -(0.299448*npv +-0.13866);
+    if(runera==y2018MC) METycorr = -(0.118785*npv +0.0889588);
+  }
+
+  double CorrectedMET_x = uncormet *cos( uncormet_phi)+METxcorr;
+  double CorrectedMET_y = uncormet *sin( uncormet_phi)+METycorr;
+
+  double CorrectedMET = sqrt(CorrectedMET_x*CorrectedMET_x+CorrectedMET_y*CorrectedMET_y);
+  double CorrectedMETPhi;
+  if(CorrectedMET_x==0 && CorrectedMET_y>0) CorrectedMETPhi = TMath::Pi();
+  else if(CorrectedMET_x==0 && CorrectedMET_y<0 )CorrectedMETPhi = -TMath::Pi();
+  else if(CorrectedMET_x >0) CorrectedMETPhi = TMath::ATan(CorrectedMET_y/CorrectedMET_x);
+  else if(CorrectedMET_x <0&& CorrectedMET_y>0) CorrectedMETPhi = TMath::ATan(CorrectedMET_y/CorrectedMET_x) + TMath::Pi();
+  else if(CorrectedMET_x <0&& CorrectedMET_y<0) CorrectedMETPhi = TMath::ATan(CorrectedMET_y/CorrectedMET_x) - TMath::Pi();
+  else CorrectedMETPhi =0;
+
+  TheXYCorr_Met_MetPhi.first= CorrectedMET;
+  TheXYCorr_Met_MetPhi.second= CorrectedMETPhi;
+  return TheXYCorr_Met_MetPhi;
+
+}
+
+} // end anonymous namespace
 
 bool passFilter(const float eta,const float phi,const trigger::TriggerEvent& trigEvent,const std::string& filter,const float maxDR2);
 int getPho175TrigCode(const float eta,const float phi,const trigger::TriggerEvent& trigEvent,const float maxDR2=0.2*0.2);
@@ -243,6 +537,10 @@ private:
   edm::EDGetTokenT< std::vector<pat::MET>> m_Tag_PatMETs;
 
   bool m_isData;
+
+  // Config para correção XY (vindas do python cfg)
+  std::string m_yearMCParam; // "2016", "2016APV", "2016nonAPV", "2017", "2018"
+  bool m_isULParam;          // usar correções UL
 
   // Monopole Ecal Observables
   Mono::MonoEcalObs0 m_ecalObs;
@@ -643,6 +941,10 @@ private:
   double m_pat_CaloMpx;
   double m_pat_CaloMpy;
   double m_pat_CaloMETPhi;
+
+  // XY-corrected MET from PAT
+  double m_pat_mpt_xy;
+  double m_pat_mpPhi_xy;
   
   // Generator level Branches
   double m_mono_p;
@@ -801,6 +1103,9 @@ MonoNtupleDumper::MonoNtupleDumper(const edm::ParameterSet& iConfig)
   _Tracker         = new MplTracker(iConfig,consumesCollector());
   _ClustHitOutput  = iConfig.getUntrackedParameter<bool>("ClustHitOutput", true);
   _EleJetPhoOutput = iConfig.getUntrackedParameter<bool>("EleJetPhoOutput", true);
+  // Read MET XY correction config from python cfg
+  m_yearMCParam = iConfig.getUntrackedParameter<std::string>("yearMC","2018");
+  m_isULParam   = iConfig.getUntrackedParameter<bool>("isUL", true);
 }
 
 
@@ -992,6 +1297,45 @@ void MonoNtupleDumper::analyze(const edm::Event& iEvent, const edm::EventSetup& 
 #ifdef DEBUG
   std::cout<<"Pass: NPV"<<std::endl;
 #endif
+
+// === PAT MET e correção XY (PF, não-PUPPI) ===
+edm::Handle<std::vector<pat::MET>> hPatMET;
+iEvent.getByToken(m_Tag_PatMETs, hPatMET);
+
+// defaults caso a coleção falte
+m_pat_mpt_xy   = -999.;
+m_pat_mpPhi_xy = -9.;
+
+if (hPatMET.isValid() && !hPatMET->empty()) {
+  const pat::MET& met = hPatMET->front();
+
+  // valores crus do PAT
+  m_pat_mpt   = met.pt();
+  m_pat_mpPhi = met.phi();
+
+  // parâmetros para a macro XY
+  const bool isMC    = !m_isData;
+  const bool isUL    = m_isULParam;   // do python
+  const bool ispuppi = false;         // NÃO aplicar conjunto PUPPI
+
+  // para DATA, a macro decide pelo run; para MC, usa o year vindo do python
+  TString year(m_yearMCParam);
+
+  auto corr = METXYCorr_Met_MetPhi(
+      m_pat_mpt, m_pat_mpPhi,
+      static_cast<int>(m_run),
+      year, isMC, static_cast<int>(m_NPV),
+      isUL, ispuppi);
+
+  m_pat_mpt_xy   = corr.first;
+  m_pat_mpPhi_xy = TVector2::Phi_mpi_pi(corr.second); // φ em (-π, π)
+
+  // Fill PAT CaloMET info (recompute px/py)
+  m_pat_CaloMpt    = met.caloMETPt();
+  m_pat_CaloMETPhi = met.caloMETPhi();
+  m_pat_CaloMpx    = m_pat_CaloMpt * std::cos(m_pat_CaloMETPhi);
+  m_pat_CaloMpy    = m_pat_CaloMpt * std::sin(m_pat_CaloMETPhi);
+}
 
   // execute observable calculations
   //(unused) double monoObs = m_ecalObs.calculate(iSetup,iEvent,&m_betas,&m_betaTs);
@@ -1546,6 +1890,7 @@ void MonoNtupleDumper::analyze(const edm::Event& iEvent, const edm::EventSetup& 
   _Tracker->doMatch(m_nCleanEE,&eeCleanClusters[0],fEEClean);
   _Tracker->doMatch(m_nUncleanEE,&eeUncleanClusters[0],fEEUnclean);
   
+   
 #ifdef DEBUG
   std::cout<<"Pass: Tracker"<<std::endl;
 #endif
@@ -1890,143 +2235,139 @@ MonoNtupleDumper::beginJob()
 //   m_tree->Branch("clust_Ecells",&m_clust_Ecells,"clust_Ecells[1500]/D");
 //   m_tree->Branch("clust_Tcells",&m_clust_Tcells,"clust_Tcells[1500]/D");
 //  }
-   m_tree->Branch("egClust_N",&m_nCleanEgamma,"egClust_N/i");
-   m_tree->Branch("egClust_E",&m_egClust_E);
-   m_tree->Branch("egClust_size",&m_egClust_size);
-   m_tree->Branch("egClust_eta",&m_egClust_eta);
-   m_tree->Branch("egClust_phi",&m_egClust_phi);
-   m_tree->Branch("egClust_frac51",&m_egClust_frac51);
-   m_tree->Branch("egClust_frac15",&m_egClust_frac15);
-   m_tree->Branch("egClust_e55",&m_egClust_e55);
-   m_tree->Branch("egClust_eMax",&m_egClust_eMax);
-   m_tree->Branch("egClust_matchDR",&m_egClust_matchDR);
-   m_tree->Branch("egClust_matchPID",&m_egClust_matchPID);
-   m_tree->Branch("egClust_tagged",&m_egClust_tagged);
-   m_tree->Branch("egClust_hcalIso",&m_egClust_hcalIso);
-   m_tree->Branch("egClust_SwissCross",&m_egClust_SwissCross); 
+   //m_tree->Branch("egClust_N",&m_nCleanEgamma,"egClust_N/i");
+   //m_tree->Branch("egClust_E",&m_egClust_E);
+   //m_tree->Branch("egClust_size",&m_egClust_size);
+   //m_tree->Branch("egClust_eta",&m_egClust_eta);
+   //m_tree->Branch("egClust_phi",&m_egClust_phi);
+   //m_tree->Branch("egClust_frac51",&m_egClust_frac51);
+   //m_tree->Branch("egClust_frac15",&m_egClust_frac15);
+   //m_tree->Branch("egClust_e55",&m_egClust_e55);
+   //m_tree->Branch("egClust_eMax",&m_egClust_eMax);
+   //m_tree->Branch("egClust_matchDR",&m_egClust_matchDR);
+   //m_tree->Branch("egClust_matchPID",&m_egClust_matchPID);
+   //m_tree->Branch("egClust_tagged",&m_egClust_tagged);
+   //m_tree->Branch("egClust_hcalIso",&m_egClust_hcalIso);
+   //m_tree->Branch("egClust_SwissCross",&m_egClust_SwissCross); 
 
-   m_tree->Branch("egClean_N",&m_nClusterEgamma,"egClean_N/i");
-   m_tree->Branch("egClean_E",&m_egClean_E);
-   m_tree->Branch("egClean_size",&m_egClean_size);
-   m_tree->Branch("egClean_eta",&m_egClean_eta);
-   m_tree->Branch("egClean_phi",&m_egClean_phi);
-   m_tree->Branch("egClean_frac51",&m_egClean_frac51);
-   m_tree->Branch("egClean_frac15",&m_egClean_frac15);
-   m_tree->Branch("egClean_e55",&m_egClean_e55);
-   m_tree->Branch("egClean_eMax",&m_egClean_eMax);
-   m_tree->Branch("egClean_matchDR",&m_egClean_matchDR);
-   m_tree->Branch("egClean_matchPID",&m_egClean_matchPID);
-   m_tree->Branch("egClean_tagged",&m_egClean_tagged);
-   m_tree->Branch("egClean_hcalIso",&m_egClean_hcalIso);
-   m_tree->Branch("egClean_SwissCross",&m_egClean_SwissCross); 
+   //m_tree->Branch("egClean_N",&m_nClusterEgamma,"egClean_N/i");
+   //m_tree->Branch("egClean_E",&m_egClean_E);
+   //m_tree->Branch("egClean_size",&m_egClean_size);
+   //m_tree->Branch("egClean_eta",&m_egClean_eta);
+   //m_tree->Branch("egClean_phi",&m_egClean_phi);
+   //m_tree->Branch("egClean_frac51",&m_egClean_frac51);
+   //m_tree->Branch("egClean_frac15",&m_egClean_frac15);
+   //m_tree->Branch("egClean_e55",&m_egClean_e55);
+   //m_tree->Branch("egClean_eMax",&m_egClean_eMax);
+   //m_tree->Branch("egClean_matchDR",&m_egClean_matchDR);
+   //m_tree->Branch("egClean_matchPID",&m_egClean_matchPID);
+   //m_tree->Branch("egClean_tagged",&m_egClean_tagged);
+   //m_tree->Branch("egClean_hcalIso",&m_egClean_hcalIso);
+   //m_tree->Branch("egClean_SwissCross",&m_egClean_SwissCross); 
    
-  m_tree->Branch("egComb_N",&m_nCombEgamma,"egComb_N/i");
-  m_tree->Branch("egComb_E",&m_egComb_E);
-  m_tree->Branch("egComb_size",&m_egComb_size);
-  m_tree->Branch("egComb_eta",&m_egComb_eta);
-  m_tree->Branch("egComb_phi",&m_egComb_phi);
-  m_tree->Branch("egComb_frac51",&m_egComb_frac51);
-  m_tree->Branch("egComb_frac15",&m_egComb_frac15);
-  m_tree->Branch("egComb_e55",&m_egComb_e55);
-  m_tree->Branch("egComb_e99",&m_egComb_e99);
-  m_tree->Branch("egComb_eRight",&m_egComb_eRight);
-  m_tree->Branch("egComb_eLeft",&m_egComb_eLeft);
-  m_tree->Branch("egComb_eTop",&m_egComb_eTop);
-  m_tree->Branch("egComb_eBottom",&m_egComb_eBottom);
-  m_tree->Branch("egComb_eMax",&m_egComb_eMax);
-  m_tree->Branch("egComb_e25Right",&m_egComb_e25Right);
-  m_tree->Branch("egComb_e25Left",&m_egComb_e25Left);
-  m_tree->Branch("egComb_e25Top",&m_egComb_e25Top);
-  m_tree->Branch("egComb_e25Bottom",&m_egComb_e25Bottom);
-  m_tree->Branch("egComb_e25Max",&m_egComb_e25Max);
-  m_tree->Branch("egComb_matchDR",&m_egComb_matchDR);
-  m_tree->Branch("egComb_matchPID",&m_egComb_matchPID);
-  m_tree->Branch("egComb_tagged",&m_egComb_tagged);
-  m_tree->Branch("egComb_hcalIso",&m_egComb_hcalIso);
-   m_tree->Branch("egComb_SwissCross",&m_egComb_SwissCross); 
+  //m_tree->Branch("egComb_N",&m_nCombEgamma,"egComb_N/i");
+  //m_tree->Branch("egComb_E",&m_egComb_E);
+  //m_tree->Branch("egComb_size",&m_egComb_size);
+  //m_tree->Branch("egComb_eta",&m_egComb_eta);
+  //m_tree->Branch("egComb_phi",&m_egComb_phi);
+  //m_tree->Branch("egComb_frac51",&m_egComb_frac51);
+  //m_tree->Branch("egComb_frac15",&m_egComb_frac15);
+  //m_tree->Branch("egComb_e55",&m_egComb_e55);
+  //m_tree->Branch("egComb_e99",&m_egComb_e99);
+  //m_tree->Branch("egComb_eRight",&m_egComb_eRight);
+  //m_tree->Branch("egComb_eLeft",&m_egComb_eLeft);
+  //m_tree->Branch("egComb_eTop",&m_egComb_eTop);
+  //m_tree->Branch("egComb_eBottom",&m_egComb_eBottom);
+  //m_tree->Branch("egComb_eMax",&m_egComb_eMax);
+  //m_tree->Branch("egComb_e25Right",&m_egComb_e25Right);
+  //m_tree->Branch("egComb_e25Left",&m_egComb_e25Left);
+  //m_tree->Branch("egComb_e25Top",&m_egComb_e25Top);
+  //m_tree->Branch("egComb_e25Bottom",&m_egComb_e25Bottom);
+  //m_tree->Branch("egComb_e25Max",&m_egComb_e25Max);
+  //m_tree->Branch("egComb_matchDR",&m_egComb_matchDR);
+  //m_tree->Branch("egComb_matchPID",&m_egComb_matchPID);
+  //m_tree->Branch("egComb_tagged",&m_egComb_tagged);
+  //m_tree->Branch("egComb_hcalIso",&m_egComb_hcalIso);
+  // m_tree->Branch("egComb_SwissCross",&m_egComb_SwissCross); 
   
-   m_tree->Branch("eeClean_N",&m_nCleanEE,"eeClean_N/i");
-   m_tree->Branch("eeClean_E",&m_eeClean_E);
-   m_tree->Branch("eeClean_size",&m_eeClean_size);
-   m_tree->Branch("eeClean_eta",&m_eeClean_eta);
-   m_tree->Branch("eeClean_phi",&m_eeClean_phi);
-   m_tree->Branch("eeClean_frac51",&m_eeClean_frac51);
-   m_tree->Branch("eeClean_frac15",&m_eeClean_frac15);
-   m_tree->Branch("eeClean_eMax",&m_eeClean_eMax);
-   m_tree->Branch("eeClean_e55",&m_eeClean_e55);
-   m_tree->Branch("eeClean_matchDR",&m_eeClean_matchDR);
-   m_tree->Branch("eeClean_matchPID",&m_eeClean_matchPID);
-   m_tree->Branch("eeClean_tagged",&m_eeClean_tagged);
-   m_tree->Branch("eeClean_hcalIso",&m_eeClean_hcalIso);
-   m_tree->Branch("eeClean_SwissCross",&m_eeClean_SwissCross); 
+   //m_tree->Branch("eeClean_N",&m_nCleanEE,"eeClean_N/i");
+   //m_tree->Branch("eeClean_E",&m_eeClean_E);
+   //m_tree->Branch("eeClean_size",&m_eeClean_size);
+   //m_tree->Branch("eeClean_eta",&m_eeClean_eta);
+   //m_tree->Branch("eeClean_phi",&m_eeClean_phi);
+   //m_tree->Branch("eeClean_frac51",&m_eeClean_frac51);
+   //m_tree->Branch("eeClean_frac15",&m_eeClean_frac15);
+   //m_tree->Branch("eeClean_eMax",&m_eeClean_eMax);
+   //m_tree->Branch("eeClean_e55",&m_eeClean_e55);
+   //m_tree->Branch("eeClean_matchDR",&m_eeClean_matchDR);
+   //m_tree->Branch("eeClean_matchPID",&m_eeClean_matchPID);
+   //m_tree->Branch("eeClean_tagged",&m_eeClean_tagged);
+   //m_tree->Branch("eeClean_hcalIso",&m_eeClean_hcalIso);
+   //m_tree->Branch("eeClean_SwissCross",&m_eeClean_SwissCross); 
 
-   m_tree->Branch("eeUnclean_N",&m_nUncleanEE,"eeUnclean_N/i");
-   m_tree->Branch("eeUnclean_E",&m_eeUnclean_E);
-   m_tree->Branch("eeUnclean_size",&m_eeUnclean_size);
-   m_tree->Branch("eeUnclean_eta",&m_eeUnclean_eta);
-   m_tree->Branch("eeUnclean_phi",&m_eeUnclean_phi);
-   m_tree->Branch("eeUnclean_frac51",&m_eeUnclean_frac51);
-   m_tree->Branch("eeUnclean_frac15",&m_eeUnclean_frac15);
-   m_tree->Branch("eeUnclean_eMax",&m_eeUnclean_eMax);
-   m_tree->Branch("eeUnclean_e55",&m_eeUnclean_e55);
-   m_tree->Branch("eeUnclean_matchDR",&m_eeUnclean_matchDR);
-   m_tree->Branch("eeUnclean_matchPID",&m_eeUnclean_matchPID);
-   m_tree->Branch("eeUnclean_tagged",&m_eeUnclean_tagged);
-   m_tree->Branch("eeUnclean_hcalIso",&m_eeUnclean_hcalIso);
-   m_tree->Branch("eeUnclean_SwissCross",&m_eeUnclean_SwissCross); 
+   //m_tree->Branch("eeUnclean_N",&m_nUncleanEE,"eeUnclean_N/i");
+   //m_tree->Branch("eeUnclean_E",&m_eeUnclean_E);
+   //m_tree->Branch("eeUnclean_size",&m_eeUnclean_size);
+   //m_tree->Branch("eeUnclean_eta",&m_eeUnclean_eta);
+   //m_tree->Branch("eeUnclean_phi",&m_eeUnclean_phi);
+   //m_tree->Branch("eeUnclean_frac51",&m_eeUnclean_frac51);
+   //m_tree->Branch("eeUnclean_frac15",&m_eeUnclean_frac15);
+   //m_tree->Branch("eeUnclean_eMax",&m_eeUnclean_eMax);
+   //m_tree->Branch("eeUnclean_e55",&m_eeUnclean_e55);
+   //m_tree->Branch("eeUnclean_matchDR",&m_eeUnclean_matchDR);
+   //m_tree->Branch("eeUnclean_matchPID",&m_eeUnclean_matchPID);
+   //m_tree->Branch("eeUnclean_tagged",&m_eeUnclean_tagged);
+   //m_tree->Branch("eeUnclean_hcalIso",&m_eeUnclean_hcalIso);
+   //m_tree->Branch("eeUnclean_SwissCross",&m_eeUnclean_SwissCross); 
   
-  m_tree->Branch("eeComb_N",&m_nCombEE,"eeComb_N/i");
-  m_tree->Branch("eeComb_E",&m_eeComb_E);
-  m_tree->Branch("eeComb_size",&m_eeComb_size);
-  m_tree->Branch("eeComb_eta",&m_eeComb_eta);
-  m_tree->Branch("eeComb_phi",&m_eeComb_phi);
-  m_tree->Branch("eeComb_frac51",&m_eeComb_frac51);
-  m_tree->Branch("eeComb_frac15",&m_eeComb_frac15);
-  m_tree->Branch("eeComb_eMax",&m_eeComb_eMax);
-  m_tree->Branch("eeComb_eRight",&m_eeComb_eRight);
-  m_tree->Branch("eeComb_eLeft",&m_eeComb_eLeft);
-  m_tree->Branch("eeComb_eTop",&m_eeComb_eTop);
-  m_tree->Branch("eeComb_eBottom",&m_eeComb_eBottom);
-  m_tree->Branch("eeComb_e55",&m_eeComb_e55);
-  m_tree->Branch("eeComb_e99",&m_eeComb_e99);
-  m_tree->Branch("eeComb_e25Left",&m_eeComb_e25Left);
-  m_tree->Branch("eeComb_e25Right",&m_eeComb_e25Right);
-  m_tree->Branch("eeComb_e25Top",&m_eeComb_e25Top);
-  m_tree->Branch("eeComb_e25Bottom",&m_eeComb_e25Bottom);
-  m_tree->Branch("eeComb_e25Max",&m_eeComb_e25Max);
-  m_tree->Branch("eeComb_matchDR",&m_eeComb_matchDR);
-  m_tree->Branch("eeComb_matchPID",&m_eeComb_matchPID);
-  m_tree->Branch("eeComb_tagged",&m_eeComb_tagged);
-  m_tree->Branch("eeComb_hcalIso",&m_eeComb_hcalIso);
-   m_tree->Branch("eeComb_SwissCross",&m_eeComb_SwissCross); 
-  
+  //m_tree->Branch("eeComb_N",&m_nCombEE,"eeComb_N/i");
+  //m_tree->Branch("eeComb_E",&m_eeComb_E);
+  //m_tree->Branch("eeComb_size",&m_eeComb_size);
+  //m_tree->Branch("eeComb_eta",&m_eeComb_eta);
+  //m_tree->Branch("eeComb_phi",&m_eeComb_phi);
+  //m_tree->Branch("eeComb_frac51",&m_eeComb_frac51);
+  //m_tree->Branch("eeComb_frac15",&m_eeComb_frac15);
+  //m_tree->Branch("eeComb_eMax",&m_eeComb_eMax);
+  //m_tree->Branch("eeComb_eRight",&m_eeComb_eRight);
+  //m_tree->Branch("eeComb_eLeft",&m_eeComb_eLeft);
+  //m_tree->Branch("eeComb_eTop",&m_eeComb_eTop);
+  //m_tree->Branch("eeComb_eBottom",&m_eeComb_eBottom);
+  //m_tree->Branch("eeComb_e55",&m_eeComb_e55);
+  //m_tree->Branch("eeComb_e99",&m_eeComb_e99);
+  //m_tree->Branch("eeComb_e25Left",&m_eeComb_e25Left);
+  //m_tree->Branch("eeComb_e25Right",&m_eeComb_e25Right);
+  //m_tree->Branch("eeComb_e25Top",&m_eeComb_e25Top);
+  //m_tree->Branch("eeComb_e25Bottom",&m_eeComb_e25Bottom);
+  //m_tree->Branch("eeComb_e25Max",&m_eeComb_e25Max);
+  //m_tree->Branch("eeComb_matchDR",&m_eeComb_matchDR);
+  //m_tree->Branch("eeComb_matchPID",&m_eeComb_matchPID);
+  //m_tree->Branch("eeComb_tagged",&m_eeComb_tagged);
+  //m_tree->Branch("eeComb_hcalIso",&m_eeComb_hcalIso);
+  // m_tree->Branch("eeComb_SwissCross",&m_eeComb_SwissCross); 
+  //
    if(_ClustHitOutput){
-   m_tree->Branch("ehit_eta",&m_ehit_eta);
-   m_tree->Branch("ehit_phi",&m_ehit_phi);
-   m_tree->Branch("ehit_time",&m_ehit_time);
-   m_tree->Branch("ehit_E",&m_ehit_energy);
-   m_tree->Branch("ehit_kWeird",&m_ehit_kWeird);
-   m_tree->Branch("ehit_kDiWeird",&m_ehit_kDiWeird);
-   m_tree->Branch("ehit_flag",&m_ehit_flag);
-   m_tree->Branch("ehit_chi2",&m_ehit_chi2);
-   
-
-   m_tree->Branch("mono_ehit_eta",&m_mono_ehit_eta);
-   m_tree->Branch("mono_ehit_phi",&m_mono_ehit_phi);
-   m_tree->Branch("mono_ehit_time",&m_mono_ehit_time);
-   m_tree->Branch("mono_ehit_energy",&m_mono_ehit_energy);
-   m_tree->Branch("mono_ehit_kWeird",&m_mono_ehit_kWeird);
-   m_tree->Branch("mono_ehit_kDiWeird",&m_mono_ehit_kDiWeird);
-   m_tree->Branch("mono_ehit_flag",&m_mono_ehit_flag);
-
-
-   m_tree->Branch("test_ehit_eta",&m_test_ehit_eta);
-   m_tree->Branch("test_ehit_phi",&m_test_ehit_phi);
-   m_tree->Branch("test_ehit_time",&m_test_ehit_time);
-   m_tree->Branch("test_ehit_energy",&m_test_ehit_energy);
-   m_tree->Branch("test_ehit_kWeird",&m_test_ehit_kWeird);
-   m_tree->Branch("test_ehit_kDiWeird",&m_test_ehit_kDiWeird);
-   m_tree->Branch("test_ehit_flag",&m_test_ehit_flag);
+  //m_tree->Branch("ehit_eta",&m_ehit_eta);
+  //m_tree->Branch("ehit_phi",&m_ehit_phi);
+  //m_tree->Branch("ehit_time",&m_ehit_time);
+  //m_tree->Branch("ehit_E",&m_ehit_energy);
+  //m_tree->Branch("ehit_kWeird",&m_ehit_kWeird);
+  //m_tree->Branch("ehit_kDiWeird",&m_ehit_kDiWeird);
+  //m_tree->Branch("ehit_flag",&m_ehit_flag);
+  //m_tree->Branch("ehit_chi2",&m_ehit_chi2);
+  //m_tree->Branch("mono_ehit_eta",&m_mono_ehit_eta);
+  //m_tree->Branch("mono_ehit_phi",&m_mono_ehit_phi);
+  //m_tree->Branch("mono_ehit_time",&m_mono_ehit_time);
+  //m_tree->Branch("mono_ehit_energy",&m_mono_ehit_energy);
+  //m_tree->Branch("mono_ehit_kWeird",&m_mono_ehit_kWeird);
+  //m_tree->Branch("mono_ehit_kDiWeird",&m_mono_ehit_kDiWeird);
+  //m_tree->Branch("mono_ehit_flag",&m_mono_ehit_flag);
+  //m_tree->Branch("test_ehit_eta",&m_test_ehit_eta);
+  //m_tree->Branch("test_ehit_phi",&m_test_ehit_phi);
+  //m_tree->Branch("test_ehit_time",&m_test_ehit_time);
+  //m_tree->Branch("test_ehit_energy",&m_test_ehit_energy);
+  //m_tree->Branch("test_ehit_kWeird",&m_test_ehit_kWeird);
+  //m_tree->Branch("test_ehit_kDiWeird",&m_test_ehit_kDiWeird);
+  //m_tree->Branch("test_ehit_flag",&m_test_ehit_flag);
 
 
 
@@ -2035,39 +2376,39 @@ MonoNtupleDumper::beginJob()
   //_Tracker->beginJob(m_tree);
   
    if(_EleJetPhoOutput){
-  m_tree->Branch("jet_N",&m_jet_N,"jet_N/i");
-  m_tree->Branch("jet_E",&m_jet_E);
-  m_tree->Branch("jet_p",&m_jet_p);
+  //m_tree->Branch("jet_N",&m_jet_N,"jet_N/i");
+  //m_tree->Branch("jet_E",&m_jet_E);
+  //m_tree->Branch("jet_p",&m_jet_p);
   m_tree->Branch("jet_pt",&m_jet_pt);
-  m_tree->Branch("jet_px",&m_jet_px);
-  m_tree->Branch("jet_py",&m_jet_py);
-  m_tree->Branch("jet_pz",&m_jet_pz);
+  //m_tree->Branch("jet_px",&m_jet_px);
+  //m_tree->Branch("jet_py",&m_jet_py);
+  //m_tree->Branch("jet_pz",&m_jet_pz);
   m_tree->Branch("jet_eta",&m_jet_eta);
   m_tree->Branch("jet_phi",&m_jet_phi);
 //  m_tree->Branch("jet_matchDR",&m_jet_matchDR);
 //  m_tree->Branch("jet_tagged",&m_jet_tagged);
 //  m_tree->Branch("jet_matchPID",&m_jet_matchPID);
 
-  m_tree->Branch("pho_N",&m_pho_N,"pho_N/i");
-  m_tree->Branch("pho_E",&m_pho_E);
-  m_tree->Branch("pho_p",&m_pho_p);
-  m_tree->Branch("pho_pt",&m_pho_pt);
-  m_tree->Branch("pho_px",&m_pho_px);
-  m_tree->Branch("pho_py",&m_pho_py);
-  m_tree->Branch("pho_pz",&m_pho_pz);
-  m_tree->Branch("pho_eta",&m_pho_eta);
-  m_tree->Branch("pho_phi",&m_pho_phi);
+  //m_tree->Branch("pho_N",&m_pho_N,"pho_N/i");
+  //m_tree->Branch("pho_E",&m_pho_E);
+  //m_tree->Branch("pho_p",&m_pho_p);
+  //m_tree->Branch("pho_pt",&m_pho_pt);
+  //m_tree->Branch("pho_px",&m_pho_px);
+  //m_tree->Branch("pho_py",&m_pho_py);
+  //m_tree->Branch("pho_pz",&m_pho_pz);
+  //m_tree->Branch("pho_eta",&m_pho_eta);
+  //m_tree->Branch("pho_phi",&m_pho_phi);
 //  m_tree->Branch("pho_matchDR",&m_pho_matchDR);
 //  m_tree->Branch("pho_tagged",&m_pho_tagged);
 //  m_tree->Branch("pho_matchPID",&m_pho_matchPID);
 
-  m_tree->Branch("ele_N",&m_ele_N,"ele_N/i");
-  m_tree->Branch("ele_E",&m_ele_E);
-  m_tree->Branch("ele_p",&m_ele_p);
+  //m_tree->Branch("ele_N",&m_ele_N,"ele_N/i");
+  //m_tree->Branch("ele_E",&m_ele_E);
+  //m_tree->Branch("ele_p",&m_ele_p);
   m_tree->Branch("ele_pt",&m_ele_pt);
-  m_tree->Branch("ele_px",&m_ele_px);
-  m_tree->Branch("ele_py",&m_ele_py);
-  m_tree->Branch("ele_pz",&m_ele_pz);
+  //m_tree->Branch("ele_px",&m_ele_px);
+  //m_tree->Branch("ele_py",&m_ele_py);
+  //m_tree->Branch("ele_pz",&m_ele_pz);
   m_tree->Branch("ele_eta",&m_ele_eta);
   m_tree->Branch("ele_phi",&m_ele_phi);
 //  m_tree->Branch("ele_matchDR",&m_ele_matchDR);
@@ -2076,17 +2417,17 @@ MonoNtupleDumper::beginJob()
 
   //add by Lin 7 28 2021
 
-  m_tree->Branch("pf_N",&m_pf_N,"pf_N/i");
-  m_tree->Branch("pf_E",&m_pf_E);
-  m_tree->Branch("pf_p",&m_pf_p);
-  m_tree->Branch("pf_pt",&m_pf_pt);
-  m_tree->Branch("pf_px",&m_pf_px);
-  m_tree->Branch("pf_py",&m_pf_py);
-  m_tree->Branch("pf_pz",&m_pf_pz);
-  m_tree->Branch("pf_eta",&m_pf_eta);
-  m_tree->Branch("pf_phi",&m_pf_phi);
-  m_tree->Branch("pf_pdgId",&m_pf_pdgId);
-  m_tree->Branch("pf_status",&m_pf_status);
+  //m_tree->Branch("pf_N",&m_pf_N,"pf_N/i");
+  //m_tree->Branch("pf_E",&m_pf_E);
+  //m_tree->Branch("pf_p",&m_pf_p);
+  //m_tree->Branch("pf_pt",&m_pf_pt);
+  //m_tree->Branch("pf_px",&m_pf_px);
+  //m_tree->Branch("pf_py",&m_pf_py);
+  //m_tree->Branch("pf_pz",&m_pf_pz);
+  //m_tree->Branch("pf_eta",&m_pf_eta);
+  //m_tree->Branch("pf_phi",&m_pf_phi);
+  //m_tree->Branch("pf_pdgId",&m_pf_pdgId);
+  //m_tree->Branch("pf_status",&m_pf_status);
   }
 
   m_tree->Branch("mpt_pt",&m_mpt,"mpt_pt/D");
@@ -2107,6 +2448,9 @@ MonoNtupleDumper::beginJob()
   m_tree->Branch("PAT_CaloMET_px", &m_pat_CaloMpx,    "PAT_CaloMET_px/D");
   m_tree->Branch("PAT_CaloMET_py", &m_pat_CaloMpy,    "PAT_CaloMET_py/D");
   m_tree->Branch("PAT_CaloMET_phi",&m_pat_CaloMETPhi,"PAT_CaloMET_phi/D");
+
+  m_tree->Branch("pat_mpt_xy",   &m_pat_mpt_xy,   "pat_mpt_xy/D");
+  m_tree->Branch("pat_mpPhi_xy", &m_pat_mpPhi_xy, "pat_mpPhi_xy/D");
 
  
   if ( !m_isData ) {
@@ -2466,6 +2810,9 @@ void MonoNtupleDumper::clear()
   m_pat_CaloMpx=0.;
   m_pat_CaloMpy=0.;
   m_pat_CaloMETPhi=0.;
+
+  m_pat_mpt_xy   = -999.;
+  m_pat_mpPhi_xy = -9.;
  
   m_mono_p = 0.;
   m_mono_eta = 0.;
@@ -2824,4 +3171,3 @@ bool evtPassesPFMET300L1(const trigger::TriggerEvent& trigEvent)
     return trigEvent.filterKeys(filterIndex).size()>=1;//at least 1 object to pass
   } else return false;                    
 }
-
